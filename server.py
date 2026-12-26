@@ -2,6 +2,7 @@
 import os, json, time, sqlite3, threading
 from fastapi import FastAPI, Response
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from engine import Engine
 from led import led_message
 from radar import make_radar
@@ -57,8 +58,15 @@ def loop():
 
 threading.Thread(target=loop, daemon=True).start()
 
+DASHBOARD_DIST = os.path.join(os.path.dirname(__file__), "dashboard", "dist")
+DASHBOARD_ASSETS = os.path.join(DASHBOARD_DIST, "assets")
+if os.path.isdir(DASHBOARD_ASSETS):
+    app.mount("/assets", StaticFiles(directory=DASHBOARD_ASSETS), name="assets")
+
 @app.get("/")
-def home(): return FileResponse("dashboard.html")
+def home():
+    react_index = os.path.join(DASHBOARD_DIST, "index.html")
+    return FileResponse(react_index if os.path.isfile(react_index) else "dashboard.html")
 
 @app.get("/api/state")
 def get_state():
