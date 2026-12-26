@@ -1,0 +1,8 @@
+# Example Mosquitto config for RoadShield LAN testing with ESP32.
+# By default on Windows, Mosquitto listens only on 127.0.0.1:1883.
+# To allow an ESP32 on your local network to connect, copy the settings
+# you need into your Mosquitto config and restart the service.
+# For anything beyond an isolated lab network, use authentication and TLS.
+
+listener 1883 0.0.0.0
+allow_anonymous true
