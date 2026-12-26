@@ -1,5 +1,11 @@
 # RoadShield: AI pedestrian-vehicle collision warning (prototype)
 
+## Live Demo
+- **Frontend (Vercel):** https://roadshield-nu.vercel.app
+- **Backend API (Render):** https://roadshield-p6d8.onrender.com/api/cameras
+
+*(Render's free tier spins down after ~15 min idle; the first load may take ~30–50 s to wake up.)*
+
 ## Setup
 ```powershell
 python -m venv .venv
