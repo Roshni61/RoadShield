@@ -3,6 +3,7 @@ import os, json, time, sqlite3, threading
 from fastapi import FastAPI, Response
 from fastapi.responses import FileResponse
 from engine import Engine
+from led import led_message
 from radar import make_radar
 
 app = FastAPI()
@@ -43,10 +44,13 @@ def loop():
         reading = radar.read(t, objs)
         s = eng.step(t, objs, cam_ok, radar_ok=reading.ok, device_ok=dev_ok)
         mode = ("video" if src else "simulation") + (" (mock radar)" if reading.is_mock else " (no radar)")
-        s.update(at=time.time(), mode=mode, radar_source=reading.source,
+        led_text = led_message(s["sign"], s["risk"])
+        s.update(at=time.time(), mode=mode, led_text=led_text, radar_source=reading.source,
                  radar_is_mock=reading.is_mock, radar_targets=reading.targets)
         state.clear(); state.update(s); frame[0] = jpg
-        if mqtt: mqtt.publish("roadshield/sign", s["sign"])
+        if mqtt:
+            mqtt.publish("roadshield/sign", s["sign"])
+            mqtt.publish("roadshield/led", led_text)
         if s["sign"] != last:
             db.execute("insert into events values(?,?,?,?)", (s["at"], s["sign"], s["risk"], s["ttc"])); db.commit()
             last = s["sign"]
@@ -59,7 +63,8 @@ def home(): return FileResponse("dashboard.html")
 @app.get("/api/state")
 def get_state():
     if time.time() - state.get("at", 0) > 2:
-        return {"sign": "FAULT", "risk": "UNKNOWN", "mode": "pipeline stalled"}
+        return {"sign": "FAULT", "risk": "UNKNOWN", "led_text": led_message("FAULT", "UNKNOWN"),
+                "mode": "pipeline stalled"}
     return state
 
 @app.get("/api/events")
