@@ -1,152 +1,222 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import { Minus, Plus, RefreshCw } from 'lucide-react';
+import { MAP_CONFIG } from '../config/mapConfig.js';
 
-const ROAD_W = 7;
-const X_MIN = -4;
-const X_MAX = 11;
-const Y_MIN = -10;
-const Y_MAX = 65;
+const RISK_COLORS = {
+  LOW: '#22c55e',
+  MEDIUM: '#eab308',
+  HIGH: '#f97316',
+  CRITICAL: '#ef4444',
+  UNKNOWN: '#a855f7',
+};
 
-export default function RoadMapPanel({ objects = [], pair = null, sign = 'OFF', connected = false }) {
+function SchematicFallback({ objects = [], pair = null, sign = 'OFF', connected = false, onRetry }) {
   const w = 360;
-  const h = 230;
-  const mapX = (x) => 22 + ((x - X_MIN) / (X_MAX - X_MIN)) * (w - 44);
-  const mapY = (y) => h - 22 - ((y - Y_MIN) / (Y_MAX - Y_MIN)) * (h - 44);
+  const h = 190;
+  const mapX = (x) => 26 + ((x + 4) / 15) * (w - 52);
+  const mapY = (y) => h - 18 - ((y + 10) / 75) * (h - 36);
   const pairSet = new Set(pair || []);
-
-  const crossYTop = mapY(2);
-  const crossYBot = mapY(-2);
-  const zoneFill =
-    sign === 'WARN'
-      ? 'rgba(239, 68, 68, 0.32)'
-      : sign === 'CAUTION'
-      ? 'rgba(245, 158, 11, 0.25)'
-      : sign === 'FAULT'
-      ? 'rgba(168, 85, 247, 0.28)'
-      : 'rgba(139, 92, 246, 0.16)';
-
-  const pObj = pair?.length === 2 ? objects.find((o) => o.id === pair[0]) : null;
-  const vObj = pair?.length === 2 ? objects.find((o) => o.id === pair[1]) : null;
+  const zoneColor =
+    sign === 'WARN' ? 'rgba(239,68,68,0.32)' : sign === 'CAUTION' ? 'rgba(245,158,11,0.26)' : 'rgba(139,92,246,0.18)';
 
   return (
-    <div className="space-y-2">
+    <div className="relative h-full w-full">
       <svg
         viewBox={`0 0 ${w} ${h}`}
-        className="h-auto w-full rounded-xl border border-violet-500/25 bg-[#090d20]"
+        className="h-full w-full rounded-xl border border-violet-500/20 bg-[#0b1024]"
         role="img"
-        aria-label="Schematic crossing map (not GPS)"
+        aria-label="Schematic crossing fallback (map tiles unavailable)"
       >
-        {/* Background grid */}
-        {[0, 15, 30, 45, 60].map((d) => (
-          <g key={d}>
-            <line
-              x1={mapX(X_MIN)}
-              y1={mapY(d)}
-              x2={mapX(X_MAX)}
-              y2={mapY(d)}
-              stroke="rgba(148,163,184,0.12)"
-              strokeDasharray="3 4"
-            />
-            <text x="4" y={mapY(d) + 3} fill="#94a3b8" fontSize="9" fontFamily="monospace">
-              {d}m
-            </text>
-          </g>
-        ))}
-
-        {/* Road corridor */}
-        <rect
-          x={mapX(0)}
-          y={10}
-          width={mapX(ROAD_W) - mapX(0)}
-          height={h - 20}
-          fill="#1a1f3f"
-          stroke="rgba(167,139,250,0.45)"
-          strokeWidth="1.5"
-        />
-
-        {/* Center dashed line */}
-        <line
-          x1={mapX(ROAD_W / 2)}
-          y1={10}
-          x2={mapX(ROAD_W / 2)}
-          y2={h - 10}
-          stroke="rgba(226,232,240,0.28)"
-          strokeDasharray="6 6"
-        />
-
-        {/* Crossing risk zone */}
-        <rect
-          x={mapX(0)}
-          y={crossYTop}
-          width={mapX(ROAD_W) - mapX(0)}
-          height={Math.max(8, crossYBot - crossYTop)}
-          fill={zoneFill}
-          stroke={sign === 'WARN' ? '#ef4444' : '#8b5cf6'}
-          strokeWidth="1.2"
-        />
-        <text
-          x={mapX(ROAD_W) + 6}
-          y={(crossYTop + crossYBot) / 2 + 3}
-          fill="#cbd5e1"
-          fontSize="9"
-          fontFamily="sans-serif"
-        >
-          Risk Zone
+        <rect x={mapX(0)} y={8} width={mapX(7) - mapX(0)} height={h - 16} fill="#1d2240" stroke="rgba(167,139,250,0.4)" />
+        <line x1={mapX(3.5)} y1={8} x2={mapX(3.5)} y2={h - 8} stroke="rgba(226,232,240,0.25)" strokeDasharray="5 5" />
+        <rect x={mapX(0)} y={mapY(2)} width={mapX(7) - mapX(0)} height={Math.max(8, mapY(-2) - mapY(2))} fill={zoneColor} stroke={sign === 'WARN' ? '#ef4444' : '#8b5cf6'} />
+        <text x={mapX(7) + 8} y={(mapY(2) + mapY(-2)) / 2 + 3} fill="#cbd5e1" fontSize="9.5">
+          Crossing
         </text>
-
-        {/* Active risk link */}
-        {connected && pObj && vObj && (
-          <line
-            x1={mapX(pObj.x)}
-            y1={mapY(pObj.y)}
-            x2={mapX(vObj.x)}
-            y2={mapY(vObj.y)}
-            stroke="#f87171"
-            strokeWidth="2"
-            strokeDasharray="4 3"
-          />
-        )}
-
-        {/* Tracked entities */}
         {connected &&
           objects
-            .filter((o) => o.y >= Y_MIN - 2 && o.y <= Y_MAX + 2)
+            .filter((o) => o.y >= -10 && o.y <= 65)
             .map((o) => {
               const cx = mapX(o.x);
               const cy = mapY(o.y);
               const isPed = o.kind === 'person';
               const isRisk = pairSet.has(o.id);
-              const fill = isRisk ? '#ef4444' : isPed ? '#38bdf8' : '#a78bfa';
-              const lbl = `${isPed ? 'P' : 'V'}#${o.id}`;
               return (
                 <g key={o.id}>
-                  <circle cx={cx} cy={cy} r={isRisk ? 6.5 : 5} fill={fill} stroke="#090d20" strokeWidth="1.5" />
-                  <text x={cx + 8} y={cy + 3} fill="#f1f5f9" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-                    {lbl}
+                  <circle cx={cx} cy={cy} r={isRisk ? 6 : 4.5} fill={isRisk ? '#ef4444' : isPed ? '#38bdf8' : '#a78bfa'} />
+                  <text x={cx + 7} y={cy + 3} fill="#f1f5f9" fontSize="9" fontWeight="600">
+                    {isPed ? `P#${o.id}` : `V#${o.id}`}
                   </text>
                 </g>
               );
             })}
-
         {!connected && (
-          <text x={w / 2} y={h / 2} textAnchor="middle" fill="#d8b4fe" fontSize="12" fontWeight="700">
-            BACKEND OFFLINE — NO POSITION DATA
+          <text x={w / 2} y={h / 2} textAnchor="middle" fill="#d8b4fe" fontSize="11" fontWeight="700">
+            BACKEND OFFLINE
           </text>
         )}
       </svg>
+      <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 rounded-lg bg-[#090d20]/85 px-2.5 py-1 text-[10px] text-slate-300">
+        <span>Schematic fallback (OSM tiles unavailable)</span>
+        <button
+          onClick={onRetry}
+          className="inline-flex items-center gap-1 rounded bg-violet-600/40 px-1.5 py-0.5 text-[10px] font-medium text-violet-100 hover:bg-violet-600/65"
+        >
+          <RefreshCw className="h-2.5 w-2.5" /> Retry
+        </button>
+      </div>
+    </div>
+  );
+}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-        <span>Schematic crossing layout (not GPS)</span>
-        <span className="flex items-center gap-3">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-sky-400" /> P# Pedestrian
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-violet-400" /> V# Vehicle
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-red-500" /> Risk Pair
-          </span>
+export default function RoadMapPanel({
+  objects = [],
+  pair = null,
+  sign = 'OFF',
+  risk = 'LOW',
+  connected = false,
+}) {
+  const containerRef = useRef(null);
+  const mapRef = useRef(null);
+  const pulseRef = useRef(null);
+  const markerRef = useRef(null);
+  const [tilesFailed, setTilesFailed] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+
+  const color = RISK_COLORS[risk] || RISK_COLORS.UNKNOWN;
+
+  useEffect(() => {
+    if (tilesFailed || !containerRef.current) return;
+
+    const map = L.map(containerRef.current, {
+      center: [MAP_CONFIG.lat, MAP_CONFIG.lng],
+      zoom: MAP_CONFIG.zoom,
+      minZoom: MAP_CONFIG.minZoom,
+      maxZoom: MAP_CONFIG.maxZoom,
+      zoomControl: false,
+      attributionControl: true,
+    });
+
+    let errCount = 0;
+    const tileLayer = L.tileLayer(MAP_CONFIG.tileUrl, {
+      attribution: MAP_CONFIG.attribution,
+      maxZoom: MAP_CONFIG.maxZoom,
+    });
+
+    tileLayer.on('tileerror', () => {
+      errCount += 1;
+      if (errCount >= 2) setTilesFailed(true);
+    });
+    tileLayer.addTo(map);
+
+    // Pulsing risk zone SVG icon anchored at the crossing
+    const pulseIcon = L.divIcon({
+      className: '',
+      iconSize: [96, 96],
+      iconAnchor: [48, 48],
+      html: `<svg width="96" height="96" viewBox="0 0 96 96">
+        <circle cx="48" cy="48" r="30" fill="${color}" fill-opacity="0.22" stroke="${color}" stroke-width="2" class="rs-risk-pulse" />
+        <circle cx="48" cy="48" r="18" fill="${color}" fill-opacity="0.28" stroke="${color}" stroke-width="1.5" />
+      </svg>`,
+    });
+    pulseRef.current = L.marker([MAP_CONFIG.lat, MAP_CONFIG.lng], {
+      icon: pulseIcon,
+      interactive: false,
+    }).addTo(map);
+
+    // Crisp crossing pin marker
+    const pinIcon = L.divIcon({
+      className: '',
+      iconSize: [20, 20],
+      iconAnchor: [10, 10],
+      html: `<div style="width:20px;height:20px;border-radius:999px;background:${color};border:3px solid #0b0e20;box-shadow:0 0 12px ${color};"></div>`,
+    });
+    markerRef.current = L.marker([MAP_CONFIG.lat, MAP_CONFIG.lng], { icon: pinIcon })
+      .bindTooltip(`${MAP_CONFIG.name}`, { direction: 'top', offset: [0, -10] })
+      .addTo(map);
+
+    mapRef.current = map;
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      pulseRef.current = null;
+      markerRef.current = null;
+    };
+  }, [tilesFailed, retryKey]);
+
+  // Update risk colour without tearing down map tiles
+  useEffect(() => {
+    if (!pulseRef.current || !markerRef.current) return;
+    pulseRef.current.setIcon(
+      L.divIcon({
+        className: '',
+        iconSize: [96, 96],
+        iconAnchor: [48, 48],
+        html: `<svg width="96" height="96" viewBox="0 0 96 96">
+          <circle cx="48" cy="48" r="30" fill="${color}" fill-opacity="0.22" stroke="${color}" stroke-width="2" class="rs-risk-pulse" />
+          <circle cx="48" cy="48" r="18" fill="${color}" fill-opacity="0.28" stroke="${color}" stroke-width="1.5" />
+        </svg>`,
+      })
+    );
+    markerRef.current.setIcon(
+      L.divIcon({
+        className: '',
+        iconSize: [20, 20],
+        iconAnchor: [10, 10],
+        html: `<div style="width:20px;height:20px;border-radius:999px;background:${color};border:3px solid #0b0e20;box-shadow:0 0 12px ${color};"></div>`,
+      })
+    );
+  }, [color]);
+
+  const zoomIn = () => mapRef.current?.zoomIn();
+  const zoomOut = () => mapRef.current?.zoomOut();
+
+  if (tilesFailed) {
+    return (
+      <SchematicFallback
+        objects={objects}
+        pair={pair}
+        sign={sign}
+        connected={connected}
+        onRetry={() => {
+          setTilesFailed(false);
+          setRetryKey((k) => k + 1);
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="relative h-full w-full overflow-hidden rounded-xl border border-violet-500/20">
+      <div ref={containerRef} className="rs-leaflet-map h-full w-full min-h-[175px]" />
+
+      {/* Demo location badge */}
+      <div className="pointer-events-none absolute left-2.5 top-2.5 z-[400] flex items-center gap-1.5 rounded-md border border-violet-400/35 bg-[#090d20]/88 px-2 py-0.5 text-[10px] font-semibold text-violet-200 backdrop-blur">
+        <span>{MAP_CONFIG.label}</span>
+        <span className="text-slate-400">·</span>
+        <span className="tabular-nums text-slate-300">
+          {MAP_CONFIG.lat.toFixed(4)}, {MAP_CONFIG.lng.toFixed(4)}
         </span>
+      </div>
+
+      {/* Custom zoom controls */}
+      <div className="absolute right-2.5 top-2.5 z-[400] flex flex-col overflow-hidden rounded-lg border border-violet-400/30 bg-[#090d20]/90">
+        <button
+          onClick={zoomIn}
+          aria-label="Zoom in"
+          className="flex h-7 w-7 items-center justify-center text-slate-200 hover:bg-violet-600/35"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+        <div className="h-px bg-violet-500/25" />
+        <button
+          onClick={zoomOut}
+          aria-label="Zoom out"
+          className="flex h-7 w-7 items-center justify-center text-slate-200 hover:bg-violet-600/35"
+        >
+          <Minus className="h-3.5 w-3.5" />
+        </button>
       </div>
     </div>
   );
