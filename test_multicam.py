@@ -69,7 +69,7 @@ def test_fault_in_one_camera_does_not_affect_others():
 
 
 def test_events_and_analytics_are_isolated_per_camera():
-    marker_ts = 123.456789
+    marker_ts = time.time() + 86400.0
     with server.db_lock:
         server.db.execute(
             "insert into events(at, sign, risk, ttc, cam_id) values(?,?,?,?,?)",

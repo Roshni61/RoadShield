@@ -1,6 +1,7 @@
 """Run: uvicorn server:app   (cameras.json configures 4 crossings; VIDEO overrides cam1)."""
 import os, json, time, sqlite3, threading
 from fastapi import FastAPI, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from engine import Engine
@@ -37,6 +38,19 @@ CAMERA_MAP = {c["id"]: c for c in CAMERAS}
 DEFAULT_CAM_ID = CAMERAS[0]["id"]
 
 app = FastAPI()
+
+_cors_raw = os.getenv(
+    "CORS_ORIGINS",
+    "https://roadshield-nu.vercel.app,https://roadshield-rosh19.vercel.app,http://localhost:5173,http://127.0.0.1:8000",
+)
+_cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
 
 # Per-camera isolated runtime containers
 states = {c["id"]: {} for c in CAMERAS}

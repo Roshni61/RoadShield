@@ -34,6 +34,9 @@ import RoadMapPanel from './components/RoadMapPanel.jsx';
 import RobotGraphic from './components/RobotGraphic.jsx';
 import { MAP_CONFIG } from './config/mapConfig.js';
 
+const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '');
+const apiUrl = (path) => `${API_BASE}${path}`;
+
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'analytics', label: 'Live Analytics', icon: BarChart3 },
@@ -106,7 +109,7 @@ function MiniCrossingPreview({ cam, frameTick }) {
   if (cam.is_video) {
     return (
       <img
-        src={`/api/frame?camera=${encodeURIComponent(cam.id)}&t=${frameTick}`}
+        src={apiUrl(`/api/frame?camera=${encodeURIComponent(cam.id)}&t=${frameTick}`)}
         alt={cam.name}
         className="h-9 w-full rounded bg-[#0a0f22] object-cover"
       />
@@ -210,10 +213,10 @@ export default function App() {
       const q = `camera=${encodeURIComponent(selectedId)}`;
       try {
         const [cRes, sRes, eRes, aRes] = await Promise.all([
-          fetch('/api/cameras'),
-          fetch(`/api/state?${q}`),
-          fetch(`/api/events?${q}`),
-          fetch(`/api/analytics?${q}`),
+          fetch(apiUrl('/api/cameras')),
+          fetch(apiUrl(`/api/state?${q}`)),
+          fetch(apiUrl(`/api/events?${q}`)),
+          fetch(apiUrl(`/api/analytics?${q}`)),
         ]);
         if (!cRes.ok || !sRes.ok || !eRes.ok || !aRes.ok) throw new Error('HTTP error');
         const [c, s, e, a] = await Promise.all([cRes.json(), sRes.json(), eRes.json(), aRes.json()]);
@@ -508,7 +511,7 @@ export default function App() {
                 >
                   {isVideo ? (
                     <img
-                      src={`/api/frame?camera=${encodeURIComponent(selectedId)}&t=${frameTick}`}
+                      src={apiUrl(`/api/frame?camera=${encodeURIComponent(selectedId)}&t=${frameTick}`)}
                       alt={`${selectedName} live feed`}
                       className="h-full w-full rounded-xl border border-violet-500/20 bg-[#0c1022] object-contain"
                     />

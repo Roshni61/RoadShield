@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: roadshield-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-cloud.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/cameras
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.4
+      - key: CORS_ORIGINS
+        value: https://roadshield-nu.vercel.app,https://roadshield-rosh19.vercel.app,http://localhost:5173,http://127.0.0.1:8000
