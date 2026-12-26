@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>RoadShield dashboard</title>
+<style>body{font:15px sans-serif;max-width:760px;margin:auto;padding:16px}#sign{font-size:32px;font-weight:700;text-align:center;padding:24px;border-radius:10px;background:#333;color:#fff}
+.WARN{background:#c62828!important}.CAUTION{background:#8a6100!important}.FAULT{background:#6a1b9a!important}td{border:1px solid #ccc;padding:4px 10px}img{max-width:100%}</style>
+<h2>RoadShield monitor</h2><div id="sign">connecting</div><p id="info"></p><img id="cam" hidden>
+<h3>Tracked road users</h3><table id="obj"></table><h3>Recent sign changes</h3><table id="ev"></table><p id="daily"></p>
+<script>
+const $=i=>document.getElementById(i);
+const rows=(el,r)=>el.innerHTML=r.map(x=>'<tr>'+x.map(c=>'<td>'+(c??'-')+'</td>').join('')+'</tr>').join('');
+async function tick(){try{
+const s=await(await fetch('/api/state')).json(),e=await(await fetch('/api/events')).json();
+$('sign').textContent=s.sign;$('sign').className=s.sign;
+const h=s.health||{};
+$('info').textContent=`Risk ${s.risk} | TTC ${s.ttc??'-'} s | Pedestrians ${s.pedestrians??'-'} | Vehicles ${s.vehicles??'-'} | ${Object.entries(h).map(([k,v])=>k+': '+(v?'OK':'FAULT')).join(', ')} | ${s.mode}`;
+rows($('obj'),[['ID','Type','Distance (m)','Speed (km/h)'],...(s.objects||[]).map(o=>[o.id,o.kind,o.y.toFixed(1),(Math.hypot(o.vx,o.vy)*3.6).toFixed(0)])]);
+rows($('ev'),e.recent.map(r=>[new Date(r[0]*1000).toLocaleTimeString(),r[1],r[2],r[3]]));
+$('daily').textContent='Warnings per day: '+e.daily.map(d=>d.join(': ')).join(', ');
+if(s.mode?.startsWith('video')){$('cam').hidden=false;$('cam').src='/api/frame?'+Date.now()}
+}catch{$('sign').textContent='NO CONNECTION';$('sign').className='FAULT'}
+setTimeout(tick,500)}tick();
+</script>

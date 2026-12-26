@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+paho-mqtt
+# only for real video
+ultralytics
+opencv-python
