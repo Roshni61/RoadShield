@@ -139,10 +139,26 @@ export default function RoadMapPanel({
     };
   }, [tilesFailed, retryKey]);
 
-  // Sync all 4 camera markers live without recreating map
+  // Sync all 4 camera markers live without recreating map; clear markers when disconnected
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || cameras.length === 0) return;
+    if (!map) return;
+
+    if (!connected || cameras.length === 0) {
+      for (const marker of markersRef.current.values()) {
+        map.removeLayer(marker);
+      }
+      markersRef.current.clear();
+      return;
+    }
+
+    const activeIds = new Set(cameras.map((c) => c.id));
+    for (const [id, marker] of markersRef.current.entries()) {
+      if (!activeIds.has(id)) {
+        map.removeLayer(marker);
+        markersRef.current.delete(id);
+      }
+    }
 
     const coords = [];
     for (const cam of cameras) {
@@ -170,7 +186,7 @@ export default function RoadMapPanel({
       map.fitBounds(coords, { padding: [24, 24], maxZoom: 13 });
       fittedRef.current = true;
     }
-  }, [cameras, selectedId]);
+  }, [cameras, selectedId, connected]);
 
   const zoomIn = () => mapRef.current?.zoomIn();
   const zoomOut = () => mapRef.current?.zoomOut();

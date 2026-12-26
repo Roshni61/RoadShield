@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -9,9 +9,11 @@ import {
   HeartPulse,
   LayoutDashboard,
   ListChecks,
+  Loader2,
   MapPin,
   Monitor,
   Radio,
+  RefreshCw,
   Settings,
   Shield,
   ShieldAlert,
@@ -36,6 +38,25 @@ import { MAP_CONFIG } from './config/mapConfig.js';
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '');
 const apiUrl = (path) => `${API_BASE}${path}`;
+const WAKE_TIMEOUT_MS = 90_000;
+const RETRY_INTERVAL_MS = 5_000;
+const LIVE_POLL_MS = 500;
+const FETCH_TIMEOUT_MS = 10_000;
+const EMPTY_EVENTS = { recent: [], daily: [] };
+const EMPTY_ANALYTICS = {
+  window_s: 1800,
+  window_minutes: 30,
+  points: [],
+  warnings_last_30m: 0,
+  cautions_last_30m: 0,
+  faults_last_30m: 0,
+};
+
+async function fetchJsonWithTimeout(url, signal) {
+  const res = await fetch(url, { signal, cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -159,24 +180,45 @@ export default function App() {
   const [cameras, setCameras] = useState([]);
   const [selectedId, setSelectedId] = useState('cam1');
   const [state, setState] = useState(null);
-  const [events, setEvents] = useState({ recent: [], daily: [] });
-  const [analytics, setAnalytics] = useState({
-    window_s: 1800,
-    window_minutes: 30,
-    points: [],
-    warnings_last_30m: 0,
-    cautions_last_30m: 0,
-    faults_last_30m: 0,
-  });
-  const [connected, setConnected] = useState(false);
-  const [hasPolled, setHasPolled] = useState(false);
+  const [events, setEvents] = useState(EMPTY_EVENTS);
+  const [analytics, setAnalytics] = useState(EMPTY_ANALYTICS);
+  // 'waking' (first load <90s) | 'offline' (first load >=90s) | 'live' | 'lost' (live dropped -> FAULT at once)
+  const [connStatus, setConnStatus] = useState('waking');
+  const [wakeElapsedS, setWakeElapsedS] = useState(0);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const everConnectedRef = useRef(false);
+  const wakeStartRef = useRef(Date.now());
   const [clock, setClock] = useState(() => new Date());
   const [frameTick, setFrameTick] = useState(0);
+
+  const connected = connStatus === 'live';
+
+  const handleManualRetry = useCallback(() => {
+    if (!everConnectedRef.current) {
+      wakeStartRef.current = Date.now();
+      setWakeElapsedS(0);
+      setConnStatus('waking');
+    }
+    setRetryNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     const id = setInterval(() => setClock(new Date()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  // Track exact 90-second initial wake-up window independently of in-flight fetches
+  useEffect(() => {
+    if (connStatus !== 'waking') return undefined;
+    const id = setInterval(() => {
+      const elapsedMs = Date.now() - wakeStartRef.current;
+      setWakeElapsedS(Math.min(90, Math.floor(elapsedMs / 1000)));
+      if (elapsedMs >= WAKE_TIMEOUT_MS && !everConnectedRef.current) {
+        setConnStatus('offline');
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [connStatus]);
 
   const cycleCamera = useCallback(
     (delta = 1) => {
@@ -208,20 +250,25 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let timer = null;
+    let currentController = null;
 
     async function tick() {
       const q = `camera=${encodeURIComponent(selectedId)}`;
+      const controller = new AbortController();
+      currentController = controller;
+      const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+      let nextDelay = RETRY_INTERVAL_MS;
+
       try {
-        const [cRes, sRes, eRes, aRes] = await Promise.all([
-          fetch(apiUrl('/api/cameras')),
-          fetch(apiUrl(`/api/state?${q}`)),
-          fetch(apiUrl(`/api/events?${q}`)),
-          fetch(apiUrl(`/api/analytics?${q}`)),
+        const [c, s, e, a] = await Promise.all([
+          fetchJsonWithTimeout(apiUrl('/api/cameras'), controller.signal),
+          fetchJsonWithTimeout(apiUrl(`/api/state?${q}`), controller.signal),
+          fetchJsonWithTimeout(apiUrl(`/api/events?${q}`), controller.signal),
+          fetchJsonWithTimeout(apiUrl(`/api/analytics?${q}`), controller.signal),
         ]);
-        if (!cRes.ok || !sRes.ok || !eRes.ok || !aRes.ok) throw new Error('HTTP error');
-        const [c, s, e, a] = await Promise.all([cRes.json(), sRes.json(), eRes.json(), aRes.json()]);
         if (!active) return;
         const list = Array.isArray(c.cameras) ? c.cameras : [];
+        everConnectedRef.current = true;
         setCameras(list);
         if (list.length > 0 && !list.some((x) => x.id === selectedId)) {
           setSelectedId(list[0].id);
@@ -229,24 +276,38 @@ export default function App() {
         setState(s);
         setEvents(e);
         setAnalytics(a);
-        setConnected(true);
-        setHasPolled(true);
+        setConnStatus('live');
+        setWakeElapsedS(0);
         setFrameTick(Date.now());
+        nextDelay = LIVE_POLL_MS;
       } catch {
         if (!active) return;
-        setConnected(false);
-        setHasPolled(true);
+        // Never keep old/stale data as live when disconnected
+        setState(null);
+        setCameras([]);
+        setEvents(EMPTY_EVENTS);
+        setAnalytics(EMPTY_ANALYTICS);
+        if (everConnectedRef.current) {
+          setConnStatus('lost');
+        } else {
+          const elapsedMs = Date.now() - wakeStartRef.current;
+          setWakeElapsedS(Math.min(90, Math.floor(elapsedMs / 1000)));
+          setConnStatus(elapsedMs >= WAKE_TIMEOUT_MS ? 'offline' : 'waking');
+        }
+        nextDelay = RETRY_INTERVAL_MS;
       } finally {
-        if (active) timer = setTimeout(tick, 500);
+        clearTimeout(timeoutId);
+        if (active) timer = setTimeout(tick, nextDelay);
       }
     }
 
     tick();
     return () => {
       active = false;
+      if (currentController) currentController.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [selectedId]);
+  }, [selectedId, retryNonce]);
 
   const selectedCam = cameras.find((c) => c.id === selectedId) || null;
   const selectedName = state?.camera_name || selectedCam?.name || selectedId;
@@ -384,7 +445,13 @@ export default function App() {
               />
             </span>
             <span className="truncate text-xs font-bold tracking-wide text-white">
-              {connected ? 'LIVE' : hasPolled ? 'BACKEND OFFLINE' : 'CONNECTING'}
+              {connStatus === 'live'
+                ? 'LIVE'
+                : connStatus === 'waking'
+                ? 'WAKING UP'
+                : connStatus === 'lost'
+                ? 'FAULT — CONNECTION LOST'
+                : 'BACKEND OFFLINE'}
             </span>
             <span className="hidden rounded border border-violet-400/30 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-violet-200 sm:inline">
               {selectedId.toUpperCase()} · {selectedName}
@@ -433,7 +500,55 @@ export default function App() {
           ))}
         </div>
 
-        {page === 'dashboard' && (
+        {(connStatus === 'waking' || connStatus === 'offline') && (
+          <main className="flex flex-1 items-center justify-center p-6">
+            <div className="rs-card flex w-full max-w-md flex-col items-center rounded-2xl p-8 text-center">
+              {connStatus === 'waking' ? (
+                <>
+                  <Loader2 className="h-11 w-11 animate-spin text-violet-400" />
+                  <h1 className="mt-4 text-lg font-bold text-white">
+                    Server is waking up, this can take about a minute
+                  </h1>
+                  <p className="mt-2 tabular-nums text-xs text-slate-300">
+                    Waiting for backend ({wakeElapsedS}s / 90s) · Retrying every 5 seconds
+                  </p>
+                  <span className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-purple-400/40 bg-purple-500/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-purple-200">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    Not connected — Status FAULT
+                  </span>
+                  <p className="mt-3 text-[11px] text-slate-400">
+                    The dashboard will load automatically as soon as the backend replies.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full border border-purple-400/45 bg-purple-950/70 text-purple-300">
+                    <AlertTriangle className="h-6 w-6" />
+                  </div>
+                  <h1 className="mt-4 text-xl font-extrabold tracking-wide text-purple-200">
+                    BACKEND OFFLINE
+                  </h1>
+                  <p className="mt-2 text-xs text-slate-300">
+                    No reply from the server after 90 seconds. Status is FAULT — no stale or simulated data is shown.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleManualRetry}
+                    className="mt-5 inline-flex items-center gap-2 rounded-xl border border-violet-400/50 bg-violet-600/80 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500"
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                    Retry
+                  </button>
+                  <p className="mt-3 text-[11px] text-slate-400">
+                    Still retrying automatically every 5 seconds in the background.
+                  </p>
+                </>
+              )}
+            </div>
+          </main>
+        )}
+
+        {connStatus !== 'waking' && connStatus !== 'offline' && page === 'dashboard' && (
           <main className="flex flex-1 flex-col gap-3 p-3.5 lg:min-h-0 lg:overflow-hidden lg:p-4">
             {/* Row 1: 4 KPI Cards (following selected camera) */}
             <section className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
@@ -616,14 +731,30 @@ export default function App() {
                       </div>
                     </div>
                   ) : isFault ? (
-                    <div className="flex h-full items-center gap-2.5 rounded-xl border border-purple-400/45 bg-purple-950/75 px-3.5 text-purple-100">
-                      <AlertTriangle className="h-4.5 w-4.5 shrink-0 text-purple-300" />
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-bold">FAULT — Fail-Safe Active</div>
-                        <div className="truncate text-[10px] text-purple-200/80">
-                          {!connected ? 'Backend offline' : state?.mode || 'Both sensors unavailable'}
+                    <div className="flex h-full items-center justify-between gap-2 rounded-xl border border-purple-400/45 bg-purple-950/75 px-3.5 text-purple-100">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <AlertTriangle className="h-4.5 w-4.5 shrink-0 text-purple-300" />
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold">
+                            {connStatus === 'lost' ? 'FAULT — Connection Lost' : 'FAULT — Fail-Safe Active'}
+                          </div>
+                          <div className="truncate text-[10px] text-purple-200/80">
+                            {!connected
+                              ? 'Reconnecting every 5 s · no stale data shown'
+                              : state?.mode || 'Both sensors unavailable'}
+                          </div>
                         </div>
                       </div>
+                      {!connected && (
+                        <button
+                          type="button"
+                          onClick={handleManualRetry}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-purple-300/40 bg-purple-700/50 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-purple-600/70"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Retry
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="flex h-full items-center gap-2.5 rounded-xl border border-emerald-500/20 bg-emerald-500/8 px-3.5 text-emerald-200/90">
@@ -772,7 +903,7 @@ export default function App() {
           </main>
         )}
 
-        {page !== 'dashboard' && (
+        {connStatus !== 'waking' && connStatus !== 'offline' && page !== 'dashboard' && (
           <main className="mx-auto w-full max-w-[1400px] flex-1 space-y-4 p-5">
             {/* Shared camera selector strip for sub-pages */}
             <div className="flex flex-wrap items-center gap-2">
