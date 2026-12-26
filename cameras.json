@@ -1,0 +1,62 @@
+[
+  {
+    "id": "cam1",
+    "name": "Anna Salai Crossing",
+    "video": null,
+    "scenario": "standard",
+    "calib": {
+      "pixels": [[400, 300], [880, 300], [1180, 700], [100, 700]],
+      "metres": [[0, 30], [7, 30], [7, 0], [0, 0]]
+    },
+    "location": {
+      "lat": 13.0827,
+      "lng": 80.2707,
+      "label": "Demo location"
+    }
+  },
+  {
+    "id": "cam2",
+    "name": "T. Nagar Market Rd",
+    "video": null,
+    "scenario": "market",
+    "calib": {
+      "pixels": [[400, 300], [880, 300], [1180, 700], [100, 700]],
+      "metres": [[0, 30], [7, 30], [7, 0], [0, 0]]
+    },
+    "location": {
+      "lat": 13.0418,
+      "lng": 80.2341,
+      "label": "Demo location"
+    }
+  },
+  {
+    "id": "cam3",
+    "name": "Guindy Signal",
+    "video": null,
+    "scenario": "fast_approach",
+    "calib": {
+      "pixels": [[400, 300], [880, 300], [1180, 700], [100, 700]],
+      "metres": [[0, 30], [7, 30], [7, 0], [0, 0]]
+    },
+    "location": {
+      "lat": 13.0067,
+      "lng": 80.2206,
+      "label": "Demo location"
+    }
+  },
+  {
+    "id": "cam4",
+    "name": "Marina Beach Rd",
+    "video": null,
+    "scenario": "calm",
+    "calib": {
+      "pixels": [[400, 300], [880, 300], [1180, 700], [100, 700]],
+      "metres": [[0, 30], [7, 30], [7, 0], [0, 0]]
+    },
+    "location": {
+      "lat": 13.0500,
+      "lng": 80.2824,
+      "label": "Demo location"
+    }
+  }
+]

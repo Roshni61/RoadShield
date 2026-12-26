@@ -4,8 +4,8 @@ from ultralytics import YOLO
 
 KINDS = {0: "person", 1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
 
-def frames(source):
-    cal = json.load(open("calib.json"))
+def frames(source, calib=None):
+    cal = calib if calib is not None else json.load(open("calib.json"))
     H, _ = cv2.findHomography(np.float32(cal["pixels"]), np.float32(cal["metres"]))
     model, cap, hist, prev = YOLO("yolov8n.pt"), cv2.VideoCapture(source), {}, None
     fps, n = cap.get(cv2.CAP_PROP_FPS) or 25, 0

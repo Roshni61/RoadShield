@@ -3,22 +3,44 @@ import L from 'leaflet';
 import { Minus, Plus, RefreshCw } from 'lucide-react';
 import { MAP_CONFIG } from '../config/mapConfig.js';
 
-const RISK_COLORS = {
-  LOW: '#22c55e',
-  MEDIUM: '#eab308',
-  HIGH: '#f97316',
-  CRITICAL: '#ef4444',
-  UNKNOWN: '#a855f7',
-};
+function markerColor(cam) {
+  if (cam.sign === 'WARN') return '#ef4444';
+  if (cam.sign === 'FAULT') return '#a855f7';
+  if (cam.sign === 'CAUTION') return '#f59e0b';
+  if (cam.risk === 'CRITICAL') return '#ef4444';
+  if (cam.risk === 'HIGH') return '#f97316';
+  if (cam.risk === 'MEDIUM') return '#eab308';
+  return '#22c55e';
+}
 
-function SchematicFallback({ objects = [], pair = null, sign = 'OFF', connected = false, onRetry }) {
+function makeMarkerIcon(cam, isSelected) {
+  const color = markerColor(cam);
+  const pulse = cam.sign === 'WARN' || cam.risk === 'CRITICAL' || cam.risk === 'HIGH';
+  const ring = isSelected ? '#ffffff' : '#0b0e20';
+  const size = isSelected ? 18 : 14;
+  return L.divIcon({
+    className: '',
+    iconSize: [54, 54],
+    iconAnchor: [27, 27],
+    html: `<svg width="54" height="54" viewBox="0 0 54 54" style="cursor:pointer;">
+      ${pulse ? `<circle cx="27" cy="27" r="18" fill="${color}" fill-opacity="0.24" stroke="${color}" stroke-width="2" class="rs-risk-pulse" />` : ''}
+      ${isSelected ? `<circle cx="27" cy="27" r="13" fill="none" stroke="#c4b5fd" stroke-width="2" stroke-dasharray="3 2" />` : ''}
+      <circle cx="27" cy="27" r="${size / 2}" fill="${color}" stroke="${ring}" stroke-width="2.5" />
+    </svg>`,
+  });
+}
+
+function SchematicFallback({ cameras = [], selectedId, onSelect, connected = false, onRetry }) {
+  const lats = cameras.map((c) => c.location?.lat ?? MAP_CONFIG.lat);
+  const lngs = cameras.map((c) => c.location?.lng ?? MAP_CONFIG.lng);
+  const minLat = Math.min(...lats, MAP_CONFIG.lat - 0.02);
+  const maxLat = Math.max(...lats, MAP_CONFIG.lat + 0.02);
+  const minLng = Math.min(...lngs, MAP_CONFIG.lng - 0.02);
+  const maxLng = Math.max(...lngs, MAP_CONFIG.lng + 0.02);
   const w = 360;
-  const h = 190;
-  const mapX = (x) => 26 + ((x + 4) / 15) * (w - 52);
-  const mapY = (y) => h - 18 - ((y + 10) / 75) * (h - 36);
-  const pairSet = new Set(pair || []);
-  const zoneColor =
-    sign === 'WARN' ? 'rgba(239,68,68,0.32)' : sign === 'CAUTION' ? 'rgba(245,158,11,0.26)' : 'rgba(139,92,246,0.18)';
+  const h = 180;
+  const sx = (lng) => 36 + ((lng - minLng) / Math.max(0.001, maxLng - minLng)) * (w - 72);
+  const sy = (lat) => h - 28 - ((lat - minLat) / Math.max(0.001, maxLat - minLat)) * (h - 56);
 
   return (
     <div className="relative h-full w-full">
@@ -26,38 +48,38 @@ function SchematicFallback({ objects = [], pair = null, sign = 'OFF', connected 
         viewBox={`0 0 ${w} ${h}`}
         className="h-full w-full rounded-xl border border-violet-500/20 bg-[#0b1024]"
         role="img"
-        aria-label="Schematic crossing fallback (map tiles unavailable)"
+        aria-label="Schematic multi-camera crossing map fallback"
       >
-        <rect x={mapX(0)} y={8} width={mapX(7) - mapX(0)} height={h - 16} fill="#1d2240" stroke="rgba(167,139,250,0.4)" />
-        <line x1={mapX(3.5)} y1={8} x2={mapX(3.5)} y2={h - 8} stroke="rgba(226,232,240,0.25)" strokeDasharray="5 5" />
-        <rect x={mapX(0)} y={mapY(2)} width={mapX(7) - mapX(0)} height={Math.max(8, mapY(-2) - mapY(2))} fill={zoneColor} stroke={sign === 'WARN' ? '#ef4444' : '#8b5cf6'} />
-        <text x={mapX(7) + 8} y={(mapY(2) + mapY(-2)) / 2 + 3} fill="#cbd5e1" fontSize="9.5">
-          Crossing
-        </text>
-        {connected &&
-          objects
-            .filter((o) => o.y >= -10 && o.y <= 65)
-            .map((o) => {
-              const cx = mapX(o.x);
-              const cy = mapY(o.y);
-              const isPed = o.kind === 'person';
-              const isRisk = pairSet.has(o.id);
-              return (
-                <g key={o.id}>
-                  <circle cx={cx} cy={cy} r={isRisk ? 6 : 4.5} fill={isRisk ? '#ef4444' : isPed ? '#38bdf8' : '#a78bfa'} />
-                  <text x={cx + 7} y={cy + 3} fill="#f1f5f9" fontSize="9" fontWeight="600">
-                    {isPed ? `P#${o.id}` : `V#${o.id}`}
-                  </text>
-                </g>
-              );
-            })}
+        <path d={`M 20 ${h * 0.65} Q ${w * 0.45} ${h * 0.45} ${w - 20} ${h * 0.2}`} fill="none" stroke="rgba(148,163,184,0.18)" strokeWidth="10" />
+        <path d={`M ${w * 0.3} 14 L ${w * 0.72} ${h - 14}`} fill="none" stroke="rgba(148,163,184,0.14)" strokeWidth="8" />
+        {cameras.map((cam) => {
+          const cx = sx(cam.location?.lng ?? MAP_CONFIG.lng);
+          const cy = sy(cam.location?.lat ?? MAP_CONFIG.lat);
+          const color = markerColor(cam);
+          const isSel = cam.id === selectedId;
+          return (
+            <g
+              key={cam.id}
+              onClick={() => onSelect?.(cam.id)}
+              style={{ cursor: 'pointer' }}
+            >
+              {cam.sign === 'WARN' && (
+                <circle cx={cx} cy={cy} r="15" fill={color} fillOpacity="0.24" stroke={color} strokeWidth="1.5" className="rs-risk-pulse" />
+              )}
+              <circle cx={cx} cy={cy} r={isSel ? 8 : 6} fill={color} stroke={isSel ? '#ffffff' : '#090d20'} strokeWidth="2" />
+              <text x={cx + 10} y={cy + 3} fill="#f1f5f9" fontSize="9.5" fontWeight={isSel ? '700' : '500'}>
+                {cam.id.toUpperCase()}
+              </text>
+            </g>
+          );
+        })}
         {!connected && (
           <text x={w / 2} y={h / 2} textAnchor="middle" fill="#d8b4fe" fontSize="11" fontWeight="700">
             BACKEND OFFLINE
           </text>
         )}
       </svg>
-      <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 rounded-lg bg-[#090d20]/85 px-2.5 py-1 text-[10px] text-slate-300">
+      <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 rounded-lg bg-[#090d20]/88 px-2.5 py-1 text-[10px] text-slate-300">
         <span>Schematic fallback (OSM tiles unavailable)</span>
         <button
           onClick={onRetry}
@@ -71,28 +93,27 @@ function SchematicFallback({ objects = [], pair = null, sign = 'OFF', connected 
 }
 
 export default function RoadMapPanel({
-  objects = [],
-  pair = null,
-  sign = 'OFF',
-  risk = 'LOW',
+  cameras = [],
+  selectedId,
+  onSelect,
   connected = false,
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
-  const pulseRef = useRef(null);
-  const markerRef = useRef(null);
+  const markersRef = useRef(new Map());
+  const fittedRef = useRef(false);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
   const [tilesFailed, setTilesFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
-
-  const color = RISK_COLORS[risk] || RISK_COLORS.UNKNOWN;
 
   useEffect(() => {
     if (tilesFailed || !containerRef.current) return;
 
     const map = L.map(containerRef.current, {
       center: [MAP_CONFIG.lat, MAP_CONFIG.lng],
-      zoom: MAP_CONFIG.zoom,
-      minZoom: MAP_CONFIG.minZoom,
+      zoom: 12,
+      minZoom: 10,
       maxZoom: MAP_CONFIG.maxZoom,
       zoomControl: false,
       attributionControl: true,
@@ -103,71 +124,53 @@ export default function RoadMapPanel({
       attribution: MAP_CONFIG.attribution,
       maxZoom: MAP_CONFIG.maxZoom,
     });
-
     tileLayer.on('tileerror', () => {
       errCount += 1;
       if (errCount >= 2) setTilesFailed(true);
     });
     tileLayer.addTo(map);
 
-    // Pulsing risk zone SVG icon anchored at the crossing
-    const pulseIcon = L.divIcon({
-      className: '',
-      iconSize: [96, 96],
-      iconAnchor: [48, 48],
-      html: `<svg width="96" height="96" viewBox="0 0 96 96">
-        <circle cx="48" cy="48" r="30" fill="${color}" fill-opacity="0.22" stroke="${color}" stroke-width="2" class="rs-risk-pulse" />
-        <circle cx="48" cy="48" r="18" fill="${color}" fill-opacity="0.28" stroke="${color}" stroke-width="1.5" />
-      </svg>`,
-    });
-    pulseRef.current = L.marker([MAP_CONFIG.lat, MAP_CONFIG.lng], {
-      icon: pulseIcon,
-      interactive: false,
-    }).addTo(map);
-
-    // Crisp crossing pin marker
-    const pinIcon = L.divIcon({
-      className: '',
-      iconSize: [20, 20],
-      iconAnchor: [10, 10],
-      html: `<div style="width:20px;height:20px;border-radius:999px;background:${color};border:3px solid #0b0e20;box-shadow:0 0 12px ${color};"></div>`,
-    });
-    markerRef.current = L.marker([MAP_CONFIG.lat, MAP_CONFIG.lng], { icon: pinIcon })
-      .bindTooltip(`${MAP_CONFIG.name}`, { direction: 'top', offset: [0, -10] })
-      .addTo(map);
-
     mapRef.current = map;
+    fittedRef.current = false;
     return () => {
       map.remove();
       mapRef.current = null;
-      pulseRef.current = null;
-      markerRef.current = null;
+      markersRef.current.clear();
     };
   }, [tilesFailed, retryKey]);
 
-  // Update risk colour without tearing down map tiles
+  // Sync all 4 camera markers live without recreating map
   useEffect(() => {
-    if (!pulseRef.current || !markerRef.current) return;
-    pulseRef.current.setIcon(
-      L.divIcon({
-        className: '',
-        iconSize: [96, 96],
-        iconAnchor: [48, 48],
-        html: `<svg width="96" height="96" viewBox="0 0 96 96">
-          <circle cx="48" cy="48" r="30" fill="${color}" fill-opacity="0.22" stroke="${color}" stroke-width="2" class="rs-risk-pulse" />
-          <circle cx="48" cy="48" r="18" fill="${color}" fill-opacity="0.28" stroke="${color}" stroke-width="1.5" />
-        </svg>`,
-      })
-    );
-    markerRef.current.setIcon(
-      L.divIcon({
-        className: '',
-        iconSize: [20, 20],
-        iconAnchor: [10, 10],
-        html: `<div style="width:20px;height:20px;border-radius:999px;background:${color};border:3px solid #0b0e20;box-shadow:0 0 12px ${color};"></div>`,
-      })
-    );
-  }, [color]);
+    const map = mapRef.current;
+    if (!map || cameras.length === 0) return;
+
+    const coords = [];
+    for (const cam of cameras) {
+      const lat = cam.location?.lat ?? MAP_CONFIG.lat;
+      const lng = cam.location?.lng ?? MAP_CONFIG.lng;
+      coords.push([lat, lng]);
+      const isSel = cam.id === selectedId;
+      const tip = `${cam.name} · ${cam.sign} · ${cam.risk}`;
+      let marker = markersRef.current.get(cam.id);
+      if (!marker) {
+        marker = L.marker([lat, lng], { icon: makeMarkerIcon(cam, isSel) })
+          .bindTooltip(tip, { direction: 'top', offset: [0, -10] })
+          .on('click', () => onSelectRef.current?.(cam.id))
+          .addTo(map);
+        markersRef.current.set(cam.id, marker);
+      } else {
+        marker.setLatLng([lat, lng]);
+        marker.setIcon(makeMarkerIcon(cam, isSel));
+        marker.setTooltipContent(tip);
+      }
+      marker.setZIndexOffset(isSel ? 500 : cam.sign === 'WARN' ? 300 : 100);
+    }
+
+    if (!fittedRef.current && coords.length > 0) {
+      map.fitBounds(coords, { padding: [24, 24], maxZoom: 13 });
+      fittedRef.current = true;
+    }
+  }, [cameras, selectedId]);
 
   const zoomIn = () => mapRef.current?.zoomIn();
   const zoomOut = () => mapRef.current?.zoomOut();
@@ -175,9 +178,9 @@ export default function RoadMapPanel({
   if (tilesFailed) {
     return (
       <SchematicFallback
-        objects={objects}
-        pair={pair}
-        sign={sign}
+        cameras={cameras}
+        selectedId={selectedId}
+        onSelect={onSelect}
         connected={connected}
         onRetry={() => {
           setTilesFailed(false);
@@ -189,23 +192,19 @@ export default function RoadMapPanel({
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-xl border border-violet-500/20">
-      <div ref={containerRef} className="rs-leaflet-map h-full w-full min-h-[175px]" />
+      <div ref={containerRef} className="rs-leaflet-map h-full w-full min-h-[160px]" />
 
-      {/* Demo location badge */}
       <div className="pointer-events-none absolute left-2.5 top-2.5 z-[400] flex items-center gap-1.5 rounded-md border border-violet-400/35 bg-[#090d20]/88 px-2 py-0.5 text-[10px] font-semibold text-violet-200 backdrop-blur">
         <span>{MAP_CONFIG.label}</span>
         <span className="text-slate-400">·</span>
-        <span className="tabular-nums text-slate-300">
-          {MAP_CONFIG.lat.toFixed(4)}, {MAP_CONFIG.lng.toFixed(4)}
-        </span>
+        <span className="text-slate-300">{cameras.length || 4} crossings</span>
       </div>
 
-      {/* Custom zoom controls */}
       <div className="absolute right-2.5 top-2.5 z-[400] flex flex-col overflow-hidden rounded-lg border border-violet-400/30 bg-[#090d20]/90">
         <button
           onClick={zoomIn}
           aria-label="Zoom in"
-          className="flex h-7 w-7 items-center justify-center text-slate-200 hover:bg-violet-600/35"
+          className="flex h-6 w-6 items-center justify-center text-slate-200 hover:bg-violet-600/35"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
@@ -213,7 +212,7 @@ export default function RoadMapPanel({
         <button
           onClick={zoomOut}
           aria-label="Zoom out"
-          className="flex h-7 w-7 items-center justify-center text-slate-200 hover:bg-violet-600/35"
+          className="flex h-6 w-6 items-center justify-center text-slate-200 hover:bg-violet-600/35"
         >
           <Minus className="h-3.5 w-3.5" />
         </button>

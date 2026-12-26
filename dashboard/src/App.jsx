@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -102,8 +102,59 @@ function formatShortTime(unixSec) {
   });
 }
 
+function MiniCrossingPreview({ cam, frameTick }) {
+  if (cam.is_video) {
+    return (
+      <img
+        src={`/api/frame?camera=${encodeURIComponent(cam.id)}&t=${frameTick}`}
+        alt={cam.name}
+        className="h-9 w-full rounded bg-[#0a0f22] object-cover"
+      />
+    );
+  }
+  const fault = cam.health?.camera === false || cam.sign === 'FAULT';
+  const objects = fault ? [] : cam.objects || [];
+  const pairSet = new Set(cam.pair || []);
+  return (
+    <svg viewBox="0 0 120 34" className="h-9 w-full rounded bg-[#181e36]">
+      <rect x="44" y="0" width="32" height="34" fill="#252b42" />
+      <line x1="60" y1="0" x2="60" y2="34" stroke="rgba(250,204,21,0.45)" strokeWidth="1" strokeDasharray="3 3" />
+      <rect
+        x="44"
+        y="13"
+        width="32"
+        height="8"
+        fill={cam.sign === 'WARN' ? 'rgba(239,68,68,0.35)' : cam.sign === 'CAUTION' ? 'rgba(245,158,11,0.28)' : 'rgba(226,232,240,0.2)'}
+      />
+      {fault ? (
+        <text x="60" y="20" textAnchor="middle" fill="#e9d5ff" fontSize="6.5" fontWeight="700">
+          CAM FAULT
+        </text>
+      ) : (
+        objects.map((o) => {
+          if (o.y < -8 || o.y > 65) return null;
+          const cx = 44 + ((o.x + 2) / 11) * 32;
+          const cy = 31 - ((o.y + 8) / 73) * 28;
+          const isRisk = pairSet.has(o.id);
+          return (
+            <circle
+              key={o.id}
+              cx={Math.min(115, Math.max(5, cx))}
+              cy={Math.min(31, Math.max(3, cy))}
+              r={o.kind === 'person' ? 2.2 : 2.8}
+              fill={isRisk ? '#ef4444' : o.kind === 'person' ? '#38bdf8' : '#c084fc'}
+            />
+          );
+        })
+      )}
+    </svg>
+  );
+}
+
 export default function App() {
   const [page, setPage] = useState('dashboard');
+  const [cameras, setCameras] = useState([]);
+  const [selectedId, setSelectedId] = useState('cam1');
   const [state, setState] = useState(null);
   const [events, setEvents] = useState({ recent: [], daily: [] });
   const [analytics, setAnalytics] = useState({
@@ -124,26 +175,60 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
+  const cycleCamera = useCallback(
+    (delta = 1) => {
+      if (cameras.length === 0) return;
+      const idx = cameras.findIndex((c) => c.id === selectedId);
+      const nextIdx = ((idx < 0 ? 0 : idx) + delta + cameras.length) % cameras.length;
+      setSelectedId(cameras[nextIdx].id);
+    },
+    [cameras, selectedId]
+  );
+
+  // Arrow keys move to previous / next camera
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        cycleCamera(1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        cycleCamera(-1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cycleCamera]);
+
   useEffect(() => {
     let active = true;
     let timer = null;
 
     async function tick() {
+      const q = `camera=${encodeURIComponent(selectedId)}`;
       try {
-        const [sRes, eRes, aRes] = await Promise.all([
-          fetch('/api/state'),
-          fetch('/api/events'),
-          fetch('/api/analytics'),
+        const [cRes, sRes, eRes, aRes] = await Promise.all([
+          fetch('/api/cameras'),
+          fetch(`/api/state?${q}`),
+          fetch(`/api/events?${q}`),
+          fetch(`/api/analytics?${q}`),
         ]);
-        if (!sRes.ok || !eRes.ok || !aRes.ok) throw new Error('HTTP error');
-        const [s, e, a] = await Promise.all([sRes.json(), eRes.json(), aRes.json()]);
+        if (!cRes.ok || !sRes.ok || !eRes.ok || !aRes.ok) throw new Error('HTTP error');
+        const [c, s, e, a] = await Promise.all([cRes.json(), sRes.json(), eRes.json(), aRes.json()]);
         if (!active) return;
+        const list = Array.isArray(c.cameras) ? c.cameras : [];
+        setCameras(list);
+        if (list.length > 0 && !list.some((x) => x.id === selectedId)) {
+          setSelectedId(list[0].id);
+        }
         setState(s);
         setEvents(e);
         setAnalytics(a);
         setConnected(true);
         setHasPolled(true);
-        if (s.mode?.startsWith('video')) setFrameTick(Date.now());
+        setFrameTick(Date.now());
       } catch {
         if (!active) return;
         setConnected(false);
@@ -158,15 +243,18 @@ export default function App() {
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [selectedId]);
 
+  const selectedCam = cameras.find((c) => c.id === selectedId) || null;
+  const selectedName = state?.camera_name || selectedCam?.name || selectedId;
   const health = connected ? state?.health || {} : {};
   const cameraFault = !connected || health.camera === false;
   const isFault = !connected || state?.sign === 'FAULT';
   const sign = !connected ? 'FAULT' : state?.sign || 'FAULT';
   const risk = !connected ? 'UNKNOWN' : state?.risk || 'UNKNOWN';
-  const isVideo = Boolean(connected && state?.mode?.startsWith('video'));
+  const isVideo = Boolean(connected && (state?.is_video || state?.mode?.startsWith('video')));
   const objects = connected && !cameraFault && Array.isArray(state?.objects) ? state.objects : [];
+  const anyOtherWarn = cameras.filter((c) => c.id !== selectedId && c.sign === 'WARN');
 
   const components = !connected
     ? {
@@ -202,7 +290,6 @@ export default function App() {
   const warningLabel =
     sign === 'WARN' ? 'ACTIVE' : sign === 'CAUTION' ? 'CAUTION' : sign === 'FAULT' ? 'FAULT' : 'STANDBY';
 
-  // During a camera fault, Pedestrians and Vehicles show "-"
   const displayedPedestrians = cameraFault ? '-' : (state?.pedestrians ?? '-');
   const displayedVehicles = cameraFault ? '-' : (state?.vehicles ?? '-');
   const crossingPedestrians = cameraFault
@@ -213,7 +300,6 @@ export default function App() {
 
   const approachingVehId = Array.isArray(state?.pair) && state.pair.length >= 2 ? state.pair[1] : null;
 
-  // During a camera fault (or system FAULT), emit null so Recharts shows a gap instead of zero
   const chartData = useMemo(
     () =>
       (analytics.points || []).map((p) => {
@@ -233,7 +319,7 @@ export default function App() {
     { label: 'Camera', value: components.camera, icon: Camera, detail: isVideo ? 'Live video source' : 'Simulated generator' },
     { label: 'Radar', value: components.radar, icon: Radio, detail: connected ? state?.radar_source || 'No real radar' : 'Backend offline' },
     { label: 'LED Display', value: components.led_display, icon: Monitor, detail: 'Software text mapping (no physical display selected)' },
-    { label: 'MQTT', value: components.mqtt, icon: Wifi, detail: 'Mosquitto broker / ESP32 heartbeat link' },
+    { label: 'MQTT', value: components.mqtt, icon: Wifi, detail: `Topic: roadshield/${selectedId}/sign` },
   ];
 
   return (
@@ -247,7 +333,7 @@ export default function App() {
           <div className="min-w-0">
             <div className="truncate text-base font-bold tracking-tight text-white">RoadShield</div>
             <div className="truncate text-[10px] font-medium uppercase tracking-wider text-violet-300/80">
-              AI Collision Guard
+              4-Camera Monitor
             </div>
           </div>
         </div>
@@ -279,8 +365,8 @@ export default function App() {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact Top Bar */}
-        <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-violet-500/18 bg-[#0b0f26]/90 px-4 lg:px-5">
+        {/* Top Bar */}
+        <header className="flex h-[50px] shrink-0 items-center justify-between gap-3 border-b border-violet-500/18 bg-[#0b0f26]/90 px-4 lg:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="relative flex h-2.5 w-2.5 shrink-0">
               <span
@@ -297,10 +383,22 @@ export default function App() {
             <span className="truncate text-xs font-bold tracking-wide text-white">
               {connected ? 'LIVE' : hasPolled ? 'BACKEND OFFLINE' : 'CONNECTING'}
             </span>
+            <span className="hidden rounded border border-violet-400/30 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-violet-200 sm:inline">
+              {selectedId.toUpperCase()} · {selectedName}
+            </span>
             {!isVideo && connected && (
               <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-violet-200">
                 SIMULATION
               </span>
+            )}
+            {anyOtherWarn.length > 0 && (
+              <button
+                onClick={() => setSelectedId(anyOtherWarn[0].id)}
+                className="hidden items-center gap-1 rounded border border-red-500/50 bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-200 hover:bg-red-500/35 xl:inline-flex"
+              >
+                <ShieldAlert className="h-3 w-3" />
+                {anyOtherWarn.map((c) => c.id.toUpperCase()).join(', ')} WARN
+              </button>
             )}
           </div>
 
@@ -334,9 +432,9 @@ export default function App() {
 
         {page === 'dashboard' && (
           <main className="flex flex-1 flex-col gap-3 p-3.5 lg:min-h-0 lg:overflow-hidden lg:p-4">
-            {/* Row 1: 4 Compact KPI Cards */}
+            {/* Row 1: 4 KPI Cards (following selected camera) */}
             <section className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
-              <div className="rs-card flex items-center justify-between rounded-xl px-4 py-3">
+              <div className="rs-card flex items-center justify-between rounded-xl px-4 py-2.5">
                 <div className="min-w-0">
                   <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">Pedestrians</div>
                   <div className="mt-0.5 tabular-nums text-2xl font-bold text-white">{displayedPedestrians}</div>
@@ -346,7 +444,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="rs-card flex items-center justify-between rounded-xl px-4 py-3">
+              <div className="rs-card flex items-center justify-between rounded-xl px-4 py-2.5">
                 <div className="min-w-0">
                   <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">Vehicles</div>
                   <div className="mt-0.5 tabular-nums text-2xl font-bold text-white">{displayedVehicles}</div>
@@ -356,7 +454,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="rs-card flex items-center justify-between rounded-xl px-4 py-3">
+              <div className="rs-card flex items-center justify-between rounded-xl px-4 py-2.5">
                 <div className="min-w-0">
                   <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">Current Risk</div>
                   <div className={`mt-0.5 text-xl font-bold tracking-wide ${riskTone(risk)}`}>{risk}</div>
@@ -366,7 +464,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="rs-card flex items-center justify-between rounded-xl px-4 py-3">
+              <div className="rs-card flex items-center justify-between rounded-xl px-4 py-2.5">
                 <div className="min-w-0">
                   <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">Warning Status</div>
                   <div className={`mt-0.5 flex items-baseline gap-2 text-xl font-bold tracking-wide ${signTone(sign)}`}>
@@ -380,29 +478,38 @@ export default function App() {
               </div>
             </section>
 
-            {/* Row 2: Live View + Risk Assessment (with fixed-height Slow Down slot inside!) */}
+            {/* Row 2: Live View (large view + 4 thumbnails below) & Risk Assessment */}
             <section className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-3">
               {/* Live View */}
-              <div className="rs-card flex flex-col rounded-xl p-3.5 lg:col-span-2 lg:min-h-0">
-                <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Camera className="h-4 w-4 text-violet-300" />
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">Live View</h2>
-                    <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-violet-200">
+              <div className="rs-card flex flex-col rounded-xl p-3 lg:col-span-2 lg:min-h-0">
+                <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Camera className="h-4 w-4 shrink-0 text-violet-300" />
+                    <h2 className="truncate text-xs font-bold uppercase tracking-wider text-slate-200">
+                      {selectedName}
+                    </h2>
+                    <span className="shrink-0 rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-violet-200">
                       {isVideo ? 'VIDEO' : 'SIMULATION'}
                     </span>
                   </div>
-                  <div className="flex items-center gap-3 tabular-nums text-[11px] text-slate-300">
-                    <span>Pedestrians: <strong className="text-sky-300">{displayedPedestrians}</strong></span>
-                    <span>Vehicles: <strong className="text-violet-300">{displayedVehicles}</strong></span>
+                  <div className="flex shrink-0 items-center gap-3 tabular-nums text-[11px] text-slate-300">
+                    <span className="hidden text-[10px] text-slate-400 sm:inline">Click view or ←/→ for next</span>
+                    <span>Peds: <strong className="text-sky-300">{displayedPedestrians}</strong></span>
+                    <span>Vehs: <strong className="text-violet-300">{displayedVehicles}</strong></span>
                   </div>
                 </div>
 
-                <div className="min-h-[240px] flex-1 overflow-hidden">
+                {/* Large selected view — clicking moves to next camera */}
+                <button
+                  type="button"
+                  onClick={() => cycleCamera(1)}
+                  title="Click to switch to the next camera"
+                  className="group relative min-h-[190px] flex-1 overflow-hidden rounded-xl border border-transparent text-left focus:outline-none focus:ring-2 focus:ring-violet-400/60"
+                >
                   {isVideo ? (
                     <img
-                      src={`/api/frame?${frameTick}`}
-                      alt="RoadShield Live View"
+                      src={`/api/frame?camera=${encodeURIComponent(selectedId)}&t=${frameTick}`}
+                      alt={`${selectedName} live feed`}
                       className="h-full w-full rounded-xl border border-violet-500/20 bg-[#0c1022] object-contain"
                     />
                   ) : (
@@ -413,25 +520,53 @@ export default function App() {
                       cameraFault={cameraFault}
                     />
                   )}
-                </div>
+                </button>
 
-                <div className="mt-2 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-violet-500/15 bg-[#090d20] px-3 py-1.5">
-                  <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                    LED Sign (Simulated)
-                  </span>
-                  <span className={`text-xs font-bold tracking-widest ${signTone(sign)}`}>
-                    {connected ? state?.led_text || '(OFF)' : 'SYSTEM FAULT - SLOW DOWN'}
-                  </span>
+                {/* 4 Camera Thumbnails below */}
+                <div className="mt-2 grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
+                  {cameras.map((cam) => {
+                    const isSel = cam.id === selectedId;
+                    const isWarn = cam.sign === 'WARN';
+                    const borderClass = isWarn
+                      ? isSel
+                        ? 'border-2 border-red-500 ring-2 ring-violet-300/60 bg-red-950/25'
+                        : 'border-2 border-red-500 bg-red-950/20'
+                      : isSel
+                      ? 'border-2 border-violet-400 bg-violet-600/15'
+                      : 'border border-violet-500/20 bg-slate-950/55 hover:border-violet-400/45';
+                    return (
+                      <button
+                        key={cam.id}
+                        type="button"
+                        onClick={() => setSelectedId(cam.id)}
+                        className={`flex flex-col gap-1 rounded-lg p-1.5 text-left transition ${borderClass}`}
+                      >
+                        <MiniCrossingPreview cam={cam} frameTick={frameTick} />
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-[10px] font-semibold text-white">{cam.name}</span>
+                          {isSel && (
+                            <span className="shrink-0 rounded bg-violet-500/35 px-1 text-[8px] font-bold uppercase text-violet-100">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] font-bold">
+                          <span className={signTone(cam.sign)}>{cam.sign}</span>
+                          <span className={riskTone(cam.risk)}>{cam.risk}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Risk Assessment + fixed-height Slow Down slot so the page NEVER jumps */}
+              {/* Risk Assessment + fixed-height Slow Down slot */}
               <div className="rs-card flex flex-col justify-between rounded-xl p-3.5 lg:min-h-0">
                 <div>
                   <div className="mb-1 flex items-center justify-between">
                     <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">Risk Assessment</h2>
                     <span className="text-[10px] text-slate-400">
-                      {approachingVehId !== null ? `Focus V#${approachingVehId}` : 'Monitoring'}
+                      {selectedId.toUpperCase()} {approachingVehId !== null ? `· V#${approachingVehId}` : ''}
                     </span>
                   </div>
                   <RiskGauge
@@ -442,16 +577,24 @@ export default function App() {
                   />
                 </div>
 
-                {/* Fixed-height status/warning banner slot under Risk Assessment */}
-                <div className="mt-2.5 h-[58px] shrink-0">
+                {/* LED Sign preview */}
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-violet-500/15 bg-[#090d20] px-3 py-1.5">
+                  <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">LED (Sim)</span>
+                  <span className={`truncate text-[11px] font-bold tracking-wider ${signTone(sign)}`}>
+                    {connected ? state?.led_text || '(OFF)' : 'SYSTEM FAULT - SLOW DOWN'}
+                  </span>
+                </div>
+
+                {/* Fixed-height banner slot so page NEVER jumps */}
+                <div className="mt-2 h-[54px] shrink-0">
                   {connected && sign === 'WARN' ? (
                     <div className="rs-slow-banner flex h-full items-center justify-between gap-2 rounded-xl px-3.5 text-white">
-                      <div className="flex min-w-0 items-center gap-2.5">
+                      <div className="flex min-w-0 items-center gap-2">
                         <ShieldAlert className="h-5 w-5 shrink-0 text-red-100" />
                         <div className="min-w-0">
                           <div className="truncate text-sm font-extrabold leading-tight">Slow Down!</div>
                           <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-red-100/90">
-                            {risk} · {state?.led_text || 'PEDESTRIAN CROSSING'}
+                            {risk} · {selectedName}
                           </div>
                         </div>
                       </div>
@@ -494,13 +637,13 @@ export default function App() {
               </div>
             </section>
 
-            {/* Row 3: Trends + Recent Events (latest 4) + Road Map */}
-            <section className="grid shrink-0 grid-cols-1 gap-3 lg:h-[228px] lg:grid-cols-3">
-              {/* Traffic Trends */}
+            {/* Row 3: Trends + Recent Events (latest 4) + 4-Marker Road Map */}
+            <section className="grid shrink-0 grid-cols-1 gap-3 lg:h-[222px] lg:grid-cols-3">
+              {/* Trends */}
               <div className="rs-card flex flex-col rounded-xl p-3.5 lg:min-h-0">
-                <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
+                <div className="mb-1 flex shrink-0 items-center justify-between gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                    Trends (30m)
+                    Trends (30m · {selectedId.toUpperCase()})
                   </h2>
                   <div className="flex gap-2.5 tabular-nums text-[10px] text-slate-400">
                     <span>W: <strong className="text-red-300">{analytics.warnings_last_30m}</strong></span>
@@ -508,7 +651,7 @@ export default function App() {
                     <span>F: <strong className="text-purple-300">{analytics.faults_last_30m}</strong></span>
                   </div>
                 </div>
-                <div className="min-h-[165px] flex-1">
+                <div className="min-h-[160px] flex-1">
                   {chartData.length > 0 ? (
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart data={chartData} margin={{ top: 4, right: 10, left: -18, bottom: 0 }}>
@@ -557,9 +700,9 @@ export default function App() {
 
               {/* Recent Events (latest 4) */}
               <div className="rs-card flex flex-col rounded-xl p-3.5 lg:min-h-0">
-                <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
+                <div className="mb-1 flex shrink-0 items-center justify-between gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                    Recent Events
+                    Recent Events ({selectedId.toUpperCase()})
                   </h2>
                   <button
                     onClick={() => setPage('events')}
@@ -581,10 +724,10 @@ export default function App() {
                     <tbody className="divide-y divide-violet-500/10 tabular-nums">
                       {(events.recent || []).slice(0, 4).map((r, idx) => (
                         <tr key={`${r[0]}-${idx}`}>
-                          <td className="py-2 pr-2 text-slate-300">{formatTime(r[0])}</td>
-                          <td className={`py-2 pr-2 font-bold ${signTone(r[1])}`}>{r[1]}</td>
-                          <td className={`py-2 pr-2 font-medium ${riskTone(r[2])}`}>{r[2]}</td>
-                          <td className="py-2 text-right text-slate-300">
+                          <td className="py-1.5 pr-2 text-slate-300">{formatTime(r[0])}</td>
+                          <td className={`py-1.5 pr-2 font-bold ${signTone(r[1])}`}>{r[1]}</td>
+                          <td className={`py-1.5 pr-2 font-medium ${riskTone(r[2])}`}>{r[2]}</td>
+                          <td className="py-1.5 text-right text-slate-300">
                             {r[3] !== null && r[3] !== undefined ? `${r[3]} s` : '—'}
                           </td>
                         </tr>
@@ -604,21 +747,20 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Road Map (Leaflet + OSM, Chennai Demo location, schematic fallback) */}
+              {/* Road Map (All 4 markers, clickable to select camera) */}
               <div className="rs-card flex flex-col rounded-xl p-3.5 lg:min-h-0">
-                <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
+                <div className="mb-1 flex shrink-0 items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <MapPin className="h-3.5 w-3.5 text-violet-300" />
                     <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">Road Map</h2>
                   </div>
-                  <span className="truncate text-[10px] text-slate-400">{MAP_CONFIG.label} · Chennai</span>
+                  <span className="truncate text-[10px] text-slate-400">{MAP_CONFIG.label} · Click marker</span>
                 </div>
-                <div className="min-h-[165px] flex-1">
+                <div className="min-h-[160px] flex-1">
                   <RoadMapPanel
-                    objects={objects}
-                    pair={connected ? state?.pair : null}
-                    sign={sign}
-                    risk={risk}
+                    cameras={cameras}
+                    selectedId={selectedId}
+                    onSelect={setSelectedId}
                     connected={connected}
                   />
                 </div>
@@ -629,12 +771,31 @@ export default function App() {
 
         {page !== 'dashboard' && (
           <main className="mx-auto w-full max-w-[1400px] flex-1 space-y-4 p-5">
+            {/* Shared camera selector strip for sub-pages */}
+            <div className="flex flex-wrap items-center gap-2">
+              {cameras.map((cam) => (
+                <button
+                  key={cam.id}
+                  onClick={() => setSelectedId(cam.id)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                    cam.sign === 'WARN'
+                      ? 'border-red-500 bg-red-950/35 text-red-200'
+                      : cam.id === selectedId
+                      ? 'border-violet-400 bg-violet-600/25 text-white'
+                      : 'border-violet-500/20 bg-slate-950/60 text-slate-300 hover:border-violet-400/45'
+                  }`}
+                >
+                  {cam.name} · {cam.sign}
+                </button>
+              ))}
+            </div>
+
             {page === 'analytics' && (
               <>
                 <div className="rs-card rounded-2xl p-5">
-                  <h2 className="text-base font-bold text-white">Live Analytics (Last 30 Minutes)</h2>
+                  <h2 className="text-base font-bold text-white">Live Analytics — {selectedName} (Last 30 Minutes)</h2>
                   <p className="mt-0.5 text-xs text-slate-400">
-                    Real counts persisted in SQLite. Gaps indicate camera fault / unavailable frames (never plotted as zero).
+                    Per-camera counts persisted in SQLite. Gaps indicate camera fault / unavailable frames.
                   </p>
                   <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3.5">
@@ -666,7 +827,9 @@ export default function App() {
                 </div>
 
                 <div className="rs-card rounded-2xl p-5">
-                  <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-200">Live Tracked Road Users</h3>
+                  <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-200">
+                    Tracked Road Users — {selectedName}
+                  </h3>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
                       <thead className="border-b border-violet-500/20 text-xs uppercase text-slate-400">
@@ -704,8 +867,8 @@ export default function App() {
               <div className="rs-card rounded-2xl p-5">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-base font-bold text-white">Event Logs</h2>
-                    <p className="text-xs text-slate-400">Latest 50 sign transitions from SQLite (events.db).</p>
+                    <h2 className="text-base font-bold text-white">Event Logs — {selectedName}</h2>
+                    <p className="text-xs text-slate-400">Latest 50 sign transitions for {selectedId} from SQLite.</p>
                   </div>
                   <div className="tabular-nums text-xs text-violet-200">
                     Daily warnings: {(events.daily || []).map((d) => d.join(': ')).join(' · ') || 'none'}
@@ -740,10 +903,8 @@ export default function App() {
               <div className="rs-card space-y-4 rounded-2xl p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-base font-bold text-white">System Health</h2>
-                    <p className="text-xs text-slate-400">
-                      Honest live status. Simulated or disconnected components never read as All Systems Operational.
-                    </p>
+                    <h2 className="text-base font-bold text-white">System Health — {selectedName}</h2>
+                    <p className="text-xs text-slate-400">Honest per-camera status. Failures in one camera do not stop the others.</p>
                   </div>
                   <span className={`rounded-full border px-3 py-1 text-xs font-bold uppercase tracking-wider ${badgeTone(systemStatus)}`}>
                     {systemStatus}
@@ -765,43 +926,47 @@ export default function App() {
                     </div>
                   ))}
                 </div>
-                <div className="rounded-xl border border-violet-500/18 bg-slate-950/45 p-4 text-xs text-slate-300 space-y-1">
-                  <div className="font-semibold uppercase tracking-wider text-violet-200">Engine Health Flags</div>
-                  <div>camera: {connected ? String(health.camera) : 'false (offline)'}</div>
-                  <div>radar: {connected ? String(health.radar) : 'false (offline)'}</div>
-                  <div>warning_device: {connected ? String(health.warning_device) : 'false (offline)'}</div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  {cameras.map((cam) => (
+                    <div key={cam.id} className={`rounded-lg border p-3 text-xs ${cam.sign === 'WARN' ? 'border-red-500 bg-red-950/20' : 'border-violet-500/20 bg-slate-950/45'}`}>
+                      <div className="font-bold text-white">{cam.name}</div>
+                      <div className="mt-1 flex justify-between">
+                        <span className={signTone(cam.sign)}>{cam.sign}</span>
+                        <span className={riskTone(cam.risk)}>{cam.risk}</span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
 
             {page === 'settings' && (
               <div className="rs-card space-y-4 rounded-2xl p-5">
-                <h2 className="text-base font-bold text-white">Settings &amp; Safety Rules</h2>
+                <h2 className="text-base font-bold text-white">Settings — {selectedName}</h2>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-violet-500/18 bg-slate-950/50 p-3.5 text-sm">
-                    <div className="text-[11px] uppercase text-slate-400">Pipeline Mode</div>
-                    <div className="mt-1 font-medium text-white">{connected ? state?.mode : 'Disconnected'}</div>
+                    <div className="text-[11px] uppercase text-slate-400">Camera ID</div>
+                    <div className="mt-1 font-medium text-white">{selectedId}</div>
                   </div>
                   <div className="rounded-xl border border-violet-500/18 bg-slate-950/50 p-3.5 text-sm">
-                    <div className="text-[11px] uppercase text-slate-400">Map Demo Location</div>
+                    <div className="text-[11px] uppercase text-slate-400">Location ({MAP_CONFIG.label})</div>
                     <div className="mt-1 tabular-nums text-white">
-                      {MAP_CONFIG.lat}, {MAP_CONFIG.lng} ({MAP_CONFIG.label})
+                      {selectedCam?.location ? `${selectedCam.location.lat}, ${selectedCam.location.lng}` : '—'}
                     </div>
                   </div>
                   <div className="rounded-xl border border-violet-500/18 bg-slate-950/50 p-3.5 text-sm">
-                    <div className="text-[11px] uppercase text-slate-400">Analytics Window</div>
-                    <div className="mt-1 text-white">{analytics.window_minutes ?? 30} minutes (SQLite)</div>
+                    <div className="text-[11px] uppercase text-slate-400">MQTT Sign Topic</div>
+                    <div className="mt-1 text-violet-200">roadshield/{selectedId}/sign</div>
                   </div>
                   <div className="rounded-xl border border-violet-500/18 bg-slate-950/50 p-3.5 text-sm">
-                    <div className="text-[11px] uppercase text-slate-400">Radar Source</div>
-                    <div className="mt-1 text-violet-200">{connected ? state?.radar_source || '—' : 'Not connected'}</div>
+                    <div className="text-[11px] uppercase text-slate-400">MQTT Device Heartbeat</div>
+                    <div className="mt-1 text-violet-200">roadshield/{selectedId}/device</div>
                   </div>
                 </div>
                 <div className="rounded-xl border border-violet-500/18 bg-slate-950/45 p-4 text-xs text-slate-300 space-y-1">
-                  <div>• Warnings are automatic with no manual approval.</div>
-                  <div>• Minimum warning hold: 3.0 seconds.</div>
-                  <div>• Stale frames (&gt;2 s) or backend disconnect always show FAULT.</div>
-                  <div>• Map coordinates are configured in dashboard/src/config/mapConfig.js.</div>
+                  <div>• Configured in cameras.json (4 independent crossings).</div>
+                  <div>• firmware/warning.ino subscribes to cam1 topics (roadshield/cam1/sign).</div>
+                  <div>• Each camera has its own Engine, tracker, calibration, health, and SQLite history.</div>
                 </div>
               </div>
             )}
