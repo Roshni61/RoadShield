@@ -3,6 +3,7 @@ import os, json, time, sqlite3, threading
 from fastapi import FastAPI, Response
 from fastapi.responses import FileResponse
 from engine import Engine
+from radar import make_radar
 
 app = FastAPI()
 state, frame, device = {}, [None], {"seen": 0}
@@ -30,6 +31,7 @@ def simulate():
 
 def loop():
     src = os.getenv("VIDEO")
+    radar = make_radar(os.getenv("RADAR_MODE"), bool(src))
     if src:
         from perception import frames
         source = frames(int(src) if src.isdigit() else src)
@@ -38,8 +40,11 @@ def loop():
     eng, last = Engine(), None
     for t, objs, cam_ok, jpg in source:
         dev_ok = mqtt is None or time.time() - device["seen"] < 5
-        s = eng.step(t, objs, cam_ok, radar_ok=not src, device_ok=dev_ok)
-        s.update(at=time.time(), mode="video (no radar)" if src else "simulation")
+        reading = radar.read(t, objs)
+        s = eng.step(t, objs, cam_ok, radar_ok=reading.ok, device_ok=dev_ok)
+        mode = ("video" if src else "simulation") + (" (mock radar)" if reading.is_mock else " (no radar)")
+        s.update(at=time.time(), mode=mode, radar_source=reading.source,
+                 radar_is_mock=reading.is_mock, radar_targets=reading.targets)
         state.clear(); state.update(s); frame[0] = jpg
         if mqtt: mqtt.publish("roadshield/sign", s["sign"])
         if s["sign"] != last:
