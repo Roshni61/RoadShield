@@ -69,4 +69,4 @@ For ESP32 over LAN, see `mosquitto.conf.example` and update Wi-Fi/broker values 
   - Camera health thresholds are uncalibrated. Never tested on a road.
 
 ## Team
-Roshni, Easwari Engineering College, Chennai.
+Roshni K, Elakkiya V, Easwari Engineering College, Chennai.
