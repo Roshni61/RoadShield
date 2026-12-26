@@ -1,88 +1,39 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
 body {
-  font: 15px system-ui, -apple-system, sans-serif;
   margin: 0;
-  background: #fafafa;
-  color: #111;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: radial-gradient(circle at top left, #1c1640 0%, #0b0e23 48%, #070917 100%);
+  color: #e5e7f5;
+  min-height: 100vh;
 }
 
-.container {
-  max-width: 780px;
-  margin: auto;
-  padding: 16px;
+.rs-card {
+  background: linear-gradient(180deg, rgba(24, 28, 58, 0.92) 0%, rgba(15, 19, 42, 0.95) 100%);
+  border: 1px solid rgba(139, 92, 246, 0.2);
+  box-shadow: 0 10px 30px rgba(4, 6, 18, 0.45);
 }
 
-.sign {
-  font-size: 32px;
-  font-weight: 700;
-  text-align: center;
-  padding: 24px;
-  border-radius: 10px;
-  background: #333;
-  color: #fff;
+.rs-card-active-warn {
+  background: linear-gradient(90deg, rgba(185, 28, 28, 0.92) 0%, rgba(127, 29, 29, 0.92) 100%);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  box-shadow: 0 0 28px rgba(239, 68, 68, 0.35);
 }
 
-.WARN {
-  background: #c62828 !important;
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
 }
 
-.CAUTION {
-  background: #8a6100 !important;
+::-webkit-scrollbar-track {
+  background: #0b0e23;
 }
 
-.FAULT {
-  background: #6a1b9a !important;
-}
-
-.led-box {
-  margin-top: 12px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: #111;
-  color: #eee;
-}
-
-.led-label {
-  display: block;
-  font-size: 11px;
-  color: #aaa;
-  margin-bottom: 6px;
-}
-
-.led-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-align: center;
-  padding: 8px;
-  border-radius: 4px;
-  background: #1f1f1f;
-  color: #fff;
-}
-
-.info {
-  margin: 12px 0;
-  line-height: 1.5;
-}
-
-.cam {
-  max-width: 100%;
-  border-radius: 6px;
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-  background: #fff;
-}
-
-th,
-td {
-  border: 1px solid #ccc;
-  padding: 6px 10px;
-  text-align: left;
-}
-
-th {
-  background: #f0f0f0;
+::-webkit-scrollbar-thumb {
+  background: rgba(139, 92, 246, 0.35);
+  border-radius: 999px;
 }
