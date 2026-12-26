@@ -137,7 +137,7 @@ export default function SimulatedRoadCanvas({ objects = [], pair = null, sign = 
       ctx.strokeRect(px - bw / 2, py - bh / 2, bw, bh);
 
       const kmh = Math.round(Math.hypot(o.vx, o.vy) * 3.6);
-      const label = `${isPed ? 'P' : 'V'}-${o.id} ${o.kind}`;
+      const label = `${isPed ? 'P' : 'V'}#${o.id} ${o.kind}`;
       const sub = `${o.y.toFixed(1)}m · ${kmh} km/h`;
 
       ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';

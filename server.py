@@ -79,26 +79,34 @@ def loop():
             mqtt_status = "Broker connected (no device)"
         else:
             mqtt_status = "Not connected"
+        crossing_peds = (
+            sum(1 for o in s["objects"] if o["kind"] == "person" and abs(o["y"]) <= 2.0 and 0.0 <= o["x"] <= 7.0)
+            if cam_ok else 0
+        )
+        components = dict(
+            camera=cam_status,
+            radar=radar_status,
+            led_display="Simulated",
+            mqtt=mqtt_status,
+        )
+        all_real_connected = all(v == "Connected" for v in components.values())
         system_status = (
             "FAULT" if s["sign"] == "FAULT"
             else "WARN" if s["sign"] == "WARN"
             else "DEGRADED" if s["sign"] == "CAUTION"
-            else "Healthy"
+            else "All Systems Operational" if all_real_connected
+            else "Simulation / Partial"
         )
         s.update(
             at=now,
             mode=mode,
             led_text=led_text,
+            crossing_pedestrians=crossing_peds,
             radar_source=reading.source,
             radar_is_mock=reading.is_mock,
             radar_targets=reading.targets,
             system_status=system_status,
-            components=dict(
-                camera=cam_status,
-                radar=radar_status,
-                led_display="Simulated",
-                mqtt=mqtt_status,
-            ),
+            components=components,
         )
         state.clear(); state.update(s); frame[0] = jpg
         if mqtt:
@@ -109,7 +117,7 @@ def loop():
                 "insert into analytics values(?,?,?,?,?)",
                 (now, s["pedestrians"], s["vehicles"], s["sign"], s["risk"]),
             )
-            db.execute("delete from analytics where at < ?", (now - 3600,))
+            db.execute("delete from analytics where at < ?", (now - 1800,))
             db.commit()
             last_sample = now
         if s["sign"] != last:
@@ -154,7 +162,7 @@ def events():
 
 @app.get("/api/analytics")
 def analytics():
-    cutoff = time.time() - 3600
+    cutoff = time.time() - 1800
     rows = db.execute(
         "select at, pedestrians, vehicles, sign, risk from analytics where at >= ? order by at asc",
         (cutoff,),
@@ -177,11 +185,12 @@ def analytics():
         "select count(*) from events where sign='CAUTION' and at >= ?", (cutoff,)
     ).fetchone()[0]
     return dict(
-        window_s=3600,
+        window_s=1800,
+        window_minutes=30,
         points=points,
-        warnings_last_hour=warn_count,
-        cautions_last_hour=caution_count,
-        faults_last_hour=fault_count,
+        warnings_last_30m=warn_count,
+        cautions_last_30m=caution_count,
+        faults_last_30m=fault_count,
     )
 
 @app.get("/api/frame")
